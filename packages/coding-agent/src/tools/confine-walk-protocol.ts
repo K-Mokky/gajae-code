@@ -26,6 +26,11 @@ export type ConfineWalkOperation =
 	| { op: "astGrep"; root: string; options: Omit<AstFindOptions, "signal"> }
 	| { op: "astEdit"; root: string; options: Omit<AstReplaceOptions, "signal"> };
 
+/** Whether the walk writes beneath the root: only an `ast_edit` apply does. */
+export function walkWrites(operation: ConfineWalkOperation): boolean {
+	return operation.op === "astEdit" && operation.options.dryRun === false;
+}
+
 /**
  * The single request a walk worker reads from stdin: the operation with `root` replaced
  * by the canonical root the session pinned, and `rootId` its `"<dev>:<ino>"`.

@@ -33,6 +33,29 @@ export const SYSTEM_READ_SUBPATHS = [
 	"/dev",
 ] as const;
 
+/**
+ * The Linux counterpart: what the sandbox shows of the host besides the session's own
+ * directories. `/opt` holds system-wide software, as `/Applications` does, and
+ * `/var/lib/ca-certificates` the TLS roots that some distributions link to from `/etc`.
+ */
+export const LINUX_SYSTEM_READ_SUBPATHS = [
+	"/bin",
+	"/sbin",
+	"/lib",
+	"/lib32",
+	"/lib64",
+	"/libx32",
+	"/usr",
+	"/etc",
+	"/opt",
+	"/var/lib/ca-certificates",
+] as const;
+
+/** Every system directory a confined shell on `platform` may read. */
+export function systemReadSubpaths(platform: NodeJS.Platform = process.platform): readonly string[] {
+	return platform === "linux" ? [...SYSTEM_READ_SUBPATHS, ...LINUX_SYSTEM_READ_SUBPATHS] : SYSTEM_READ_SUBPATHS;
+}
+
 /** Exact directory entries the shell profile grants `literal` reads to. */
 const SHELL_READABLE_LITERALS = ["/", "/etc", "/var", "/tmp", "/opt"] as const;
 
@@ -484,7 +507,7 @@ function confinedShellReadableLocation(candidate: string): string | undefined {
 	for (const literal of SHELL_READABLE_LITERALS) {
 		if (resolved === literal) return literal;
 	}
-	for (const dir of [...SYSTEM_READ_SUBPATHS, ...SHELL_READABLE_EXTRA_SUBPATHS]) {
+	for (const dir of [...systemReadSubpaths(), ...SHELL_READABLE_EXTRA_SUBPATHS]) {
 		if (resolved === dir || resolved.startsWith(`${dir}/`)) return dir;
 	}
 	return undefined;

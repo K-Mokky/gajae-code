@@ -1,3 +1,4 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
 	AstFindOptions,
@@ -13,8 +14,16 @@ import type {
 } from "@gajae-code/natives";
 import { projectSafeSpawnEnv } from "@gajae-code/utils/shell-config";
 import { helperArgv } from "../exec/helper-argv";
+import { GJC_DIR } from "../gjc-runtime/session-layout";
 import type { BuildDirectoryTreeOptions, DirectoryTree } from "../workspace-tree";
-import { sandboxExecAvailable } from "./confine-sandbox";
+import {
+	type LinuxSandbox,
+	linuxHelperEnv,
+	linuxHelperRuntimePaths,
+	linuxSandboxArgv,
+	sharedDirectory,
+} from "./confine-linux";
+import { ANCESTOR_IGNORE_FILES, ancestorsOf, processSandboxRefusal } from "./confine-sandbox";
 import { confineSourceWorkerRefusal } from "./confine-source-worker";
 import {
 	CONFINE_WALK_WORKER_ARG,
@@ -23,14 +32,47 @@ import {
 	type ConfineWalkRequest,
 	type ConfineWalkResponse,
 	type ConfineWalkResult,
+	walkWrites,
 } from "./confine-walk-protocol";
-import { WorkspaceConfinement } from "./workspace-confine";
+import { type PinnedRoot, WorkspaceConfinement } from "./workspace-confine";
 
 const STDERR_LIMIT = 8 * 1024;
 
-/** The walk worker's command line. The worker starts in the session root and then sandboxes itself. */
+/**
+ * The walk worker's command line. On macOS the worker sandboxes itself once its code is
+ * loaded; on Linux it starts in the sandbox (see {@link linuxWalkSandbox}).
+ */
 export function confineWalkWorkerArgv(): string[] {
 	return helperArgv(CONFINE_WALK_WORKER_ARG, path.join(import.meta.dir, "confine-walk-worker-entry.ts"));
+}
+
+/**
+ * What the Linux sandbox shows the walk worker: the session root, read-only except for an
+ * `ast_edit` apply; the ignore files above it, which keep parent `.gitignore` rules in
+ * effect; and, until it has loaded them, the worker's own code and the system's libraries.
+ * A `.git` directory above the root marks a repository and shows nothing but its exclude
+ * file.
+ */
+function linuxWalkSandbox(root: PinnedRoot, writable: boolean): LinuxSandbox {
+	const readable: string[] = [];
+	const empty: string[] = [];
+	for (const dir of ancestorsOf(root.realPath)) {
+		for (const name of ANCESTOR_IGNORE_FILES) {
+			const file = path.join(dir, name);
+			const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+			if (stat?.isDirectory()) empty.push(file);
+			else if (stat) readable.push(file);
+		}
+	}
+	const control = path.join(root.realPath, GJC_DIR);
+	return {
+		shared: [sharedDirectory(root, writable)],
+		readable,
+		startup: linuxHelperRuntimePaths(),
+		empty,
+		hidden: fs.existsSync(control) ? [control] : [],
+		network: "none",
+	};
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -53,16 +95,19 @@ async function runWalk(
 	const sourceRefusal = confineSourceWorkerRefusal(pinned.realPath);
 	if (sourceRefusal) throw new Error(sourceRefusal);
 	// A concurrent writer can swap a checked path even when the session has no shell.
-	if (!sandboxExecAvailable()) {
+	const sandboxRefusal = processSandboxRefusal();
+	if (sandboxRefusal) {
 		const name = operation.op === "directory" ? "directory listing" : operation.op;
-		throw new Error(`Confined ${name} is unavailable on this platform: a process sandbox is required`);
+		throw new Error(`Confined ${name} is unavailable: a process sandbox is required, and ${sandboxRefusal}`);
 	}
 	const request: ConfineWalkRequest = { ...operation, root: pinned.realPath, rootId: pinned.id };
-	const proc = Bun.spawn(confineWalkWorkerArgv(), {
+	const worker = confineWalkWorkerArgv();
+	const linux = process.platform === "linux";
+	const proc = Bun.spawn(linux ? linuxSandboxArgv(linuxWalkSandbox(pinned, walkWrites(operation)), worker) : worker, {
 		stdin: new Blob([JSON.stringify(request)]),
 		stdout: "pipe",
 		stderr: "pipe",
-		env: projectSafeSpawnEnv(),
+		...(linux ? { cwd: pinned.realPath, env: linuxHelperEnv() } : { env: projectSafeSpawnEnv() }),
 	});
 	const kill = () => proc.kill("SIGKILL");
 	signal?.addEventListener("abort", kill, { once: true });

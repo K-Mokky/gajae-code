@@ -33,6 +33,7 @@ import {
 	SessionManager,
 	SessionTranscriptOversizedError,
 } from "../src/session/session-manager";
+import * as confineSandbox from "../src/tools/confine-sandbox";
 
 const SESSION_FORK_DECLINED_MESSAGE =
 	'Session "selected" is in another project (/worktree). Re-run from that directory, or accept the fork when prompted.';
@@ -158,18 +159,24 @@ describe("bare resume startup gating", () => {
 		}
 	});
 
-	it("rejects --confine off macOS before any startup work or session", async () => {
+	it("rejects --confine without a process sandbox before any startup work or session", async () => {
 		const platform = Object.getOwnPropertyDescriptor(process, "platform");
+		// A Linux kernel that allows no namespaces, as in some containers.
+		const sandbox = vi.spyOn(confineSandbox, "processSandboxRefusal").mockReturnValue("the kernel allows none");
+		const refusals = {
+			win32: CONFINE_UNSUPPORTED_PLATFORM_ERROR,
+			linux: "--confine refused: a process sandbox is required, and the kernel allows none",
+		};
 		try {
-			// Linux runs the pinned file walk but has no sandbox for the confined shell and walks.
 			for (const value of ["win32", "linux"] as const) {
 				Object.defineProperty(process, "platform", { value });
 				for (const args of [parseArgs(["--confine"]), parseArgs(["--confine", "--resume"])]) {
-					expect(await expectEarlyBareResumeRejection(args, true)).toBe(`${CONFINE_UNSUPPORTED_PLATFORM_ERROR}\n`);
+					expect(await expectEarlyBareResumeRejection(args, true)).toBe(`${refusals[value]}\n`);
 				}
 			}
 		} finally {
 			if (platform) Object.defineProperty(process, "platform", platform);
+			sandbox.mockRestore();
 		}
 	});
 

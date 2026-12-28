@@ -19,6 +19,7 @@ import {
 } from "./exec/bash-shell-worker-protocol";
 import { runBrokerHopFromArgv } from "./sdk/broker/hop";
 import { runSdkStderrDrainerFromArgv } from "./sdk/broker/stderr-drainer";
+import { CONFINE_LAUNCH_ARG } from "./tools/confine-launch-protocol";
 import { CONFINE_WALK_WORKER_ARG } from "./tools/confine-walk-protocol";
 
 export { commands };
@@ -97,6 +98,10 @@ export async function runOrdinaryCli(argv: string[]): Promise<void> {
 		const { runConfineWalkWorker } = await import("./tools/confine-walk-worker");
 		await runConfineWalkWorker();
 		return;
+	}
+	if (isHelperArgv(argv.slice(0, 2), CONFINE_LAUNCH_ARG)) {
+		const { runConfineLaunch } = await import("./tools/confine-launch");
+		runConfineLaunch(argv.slice(2));
 	}
 	if (
 		process.platform === "darwin" &&

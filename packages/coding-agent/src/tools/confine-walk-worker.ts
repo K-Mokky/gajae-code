@@ -2,7 +2,12 @@ import { CString, dlopen, FFIType, type Pointer, ptr } from "bun:ffi";
 import * as fs from "node:fs";
 import { buildDirectoryTree } from "../workspace-tree";
 import { confineWalkProfile } from "./confine-sandbox";
-import type { ConfineWalkMatch, ConfineWalkRequest, ConfineWalkResponse } from "./confine-walk-protocol";
+import {
+	type ConfineWalkMatch,
+	type ConfineWalkRequest,
+	type ConfineWalkResponse,
+	walkWrites,
+} from "./confine-walk-protocol";
 
 /**
  * Apply `profile` to this process with `sandbox_init(3)`, the call `sandbox-exec -p`
@@ -44,9 +49,11 @@ export async function runConfineWalkWorker(): Promise<void> {
 		const request = JSON.parse(await Bun.stdin.text()) as ConfineWalkRequest;
 		// Everything the walk needs is loaded before the sandbox closes the filesystem.
 		const natives = await import("@gajae-code/natives");
-		const writable = request.op === "astEdit" && request.options.dryRun === false;
-		enterSandbox(confineWalkProfile(request.root, writable));
-		// The profile names the root the session pinned; walk only if that path is still
+		// On Linux the worker starts inside the sandbox (`confine-walk.ts`), which now closes
+		// the files it loaded its code from. This throws when it was started outside one.
+		if (process.platform === "linux") natives.confinedStartupDone();
+		else enterSandbox(confineWalkProfile(request.root, walkWrites(request)));
+		// The sandbox names the root the session pinned; walk only if that path is still
 		// the pinned directory itself.
 		const root = fs.lstatSync(request.root, { bigint: true });
 		if (!root.isDirectory() || `${root.dev}:${root.ino}` !== request.rootId) {

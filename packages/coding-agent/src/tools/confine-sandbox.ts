@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { confinedSandboxKill } from "@gajae-code/natives";
 import { logger, postmortem } from "@gajae-code/utils";
 import { isProcessIncarnation, processIncarnation } from "../sdk/broker/process-incarnation";
+import { linuxHelperEnv, linuxSandboxArgv, linuxSandboxRefusal, sharedDirectory } from "./confine-linux";
 import {
 	confinedRootRefusal,
 	isBunConfigPath,
@@ -11,6 +12,7 @@ import {
 	pathEscapesWorkspace,
 	reserveConfinedHostPath,
 	SYSTEM_READ_SUBPATHS,
+	systemReadSubpaths,
 	WorkspaceConfinement,
 } from "./workspace-confine";
 
@@ -41,10 +43,10 @@ postmortem.register("confine-sandbox:containers", () => {
 });
 
 /**
- * End every process still running under a profile built for the container directory
+ * End every process still running in a sandbox built for the container directory
  * `dir` (the parent of its `home` and `tmp`), and report whether the sweep completed. A
  * command can detach a process from the shell, out of its process tree and session, but
- * not out of its sandbox, so the process is found by what its profile allows: reading
+ * not out of its sandbox, so the process is found by what its sandbox lets it reach:
  * `dir/home` but not `dir`, which holds only this container (see `confinedSandboxKill`
  * in crates/pi-natives). The sweep fails when the process table cannot be read, or when
  * processes keep appearing after repeated kills.
@@ -261,6 +263,9 @@ function assertContainerIntact(container: ConfinedShellContainer): void {
  *   `localhost` to it. Clients fall back to IPv4.
  * - `"open"`: unrestricted IP networking, matching a session with no network
  *   boundary at all (outbound, inbound, bind, and loopback all reachable).
+ *
+ * On Linux `"internet"` allows TCP only, DNS lookups included: a datagram names its
+ * destination inside each message, where the sandbox cannot check it.
  */
 export type ConfineNetworkMode = "none" | "internet" | "open";
 
@@ -430,7 +435,7 @@ const TERMINAL_DEVICE_DENY =
 	'(deny file-read* file-write* file-ioctl (literal "/dev/ptmx") (regex #"^/dev/(ttys[0-9]+|tty[p-w][0-9a-f]|pty[p-w][0-9a-f])$"))';
 
 /** Ignore files a walker reads above its start directory; only these names are opened there. */
-const ANCESTOR_IGNORE_FILES = [".gitignore", ".ignore", ".rgignore", ".git", ".git/info/exclude"] as const;
+export const ANCESTOR_IGNORE_FILES = [".gitignore", ".ignore", ".rgignore", ".git", ".git/info/exclude"] as const;
 
 /**
  * Seatbelt profile the `search`/`find` walk worker applies to itself after loading its
@@ -584,7 +589,7 @@ export function confinedShellEnv(
 const DEFAULT_CONFINED_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] as const;
 
 function isSandboxReadable(root: string, entry: string): boolean {
-	return [...SYSTEM_READ_SUBPATHS, path.resolve(root)].some(dir => entry === dir || entry.startsWith(`${dir}/`));
+	return [...systemReadSubpaths(), path.resolve(root)].some(dir => entry === dir || entry.startsWith(`${dir}/`));
 }
 
 function confinedPath(root: string, hostPath: string | undefined, developerBin: string | undefined): string {
@@ -640,6 +645,22 @@ const HARD_LINK_REFUSAL_PATHS = 5;
  * pass.
  */
 export function confinedShellHardLinkRefusal(root: string): string | undefined {
+	return inspectConfinedTree(root).refusal;
+}
+
+interface ConfinedTreeInspection {
+	/** See {@link confinedShellHardLinkRefusal}. */
+	refusal?: string;
+	/** Every topmost `.gjc` beneath the root. */
+	controlPaths: string[];
+}
+
+function inspectConfinedTree(root: string): ConfinedTreeInspection {
+	const controlPaths: string[] = [];
+	return { refusal: hardLinkRefusal(root, controlPaths), controlPaths };
+}
+
+function hardLinkRefusal(root: string, controlPaths: string[]): string | undefined {
 	let realRoot: string;
 	try {
 		realRoot = fs.realpathSync(root);
@@ -660,6 +681,7 @@ export function confinedShellHardLinkRefusal(root: string): string | undefined {
 		}
 		for (const entry of entries) {
 			const full = path.join(dir, entry.name);
+			if (isGjcControlPath(entry.name) && !isGjcControlPath(path.relative(realRoot, dir))) controlPaths.push(full);
 			let stat: fs.BigIntStats;
 			try {
 				stat = fs.lstatSync(full, { bigint: true });
@@ -726,15 +748,39 @@ export function sandboxExecAvailable(): boolean {
 }
 
 /**
+ * Why this system has no sandbox to confine a process with, or `undefined` when it has:
+ * macOS `sandbox-exec`, or the namespaces and system-call filter of a Linux kernel that
+ * allows them. A confined session is refused without one, never run unconfined. The
+ * reason completes "a process sandbox is required, and ...".
+ */
+export function processSandboxRefusal(): string | undefined {
+	if (sandboxExecAvailable()) return undefined;
+	if (process.platform === "linux") {
+		const refusal = linuxSandboxRefusal();
+		return refusal === undefined ? undefined : `this Linux system cannot run gjc's sandbox: ${refusal}`;
+	}
+	return `gjc has one only on macOS and Linux (got ${process.platform})`;
+}
+
+/** The shell of a confined command: `sh` is bash on macOS, but often a smaller shell on Linux. */
+function confinedShellProgram(): string {
+	return process.platform === "linux" && fs.existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh";
+}
+
+/** `.gjc` directories covered by a mount; the sandbox guards the name of any others alone. */
+const MAX_COVERED_CONTROL_PATHS = 256;
+
+/**
  * Run `command` inside the confined-session sandbox with a cleared environment.
  * Every argument is quoted separately, so metacharacters in the command stay inside
  * the sandboxed process instead of being parsed by the outer shell.
  *
- * The profile names the root {@link WorkspaceConfinement} pinned for `root`, checked
+ * On macOS the profile names the root {@link WorkspaceConfinement} pinned for `root`, checked
  * to still be that directory, and the container created for it. `sandbox-exec` itself
  * starts with an empty environment: it runs unsandboxed until it applies the profile,
  * so variables the model chose (`DYLD_*`, `Malloc*`) are set by a second `env -i`
- * inside the sandbox.
+ * inside the sandbox. On Linux gjc's own launcher takes the place of `sandbox-exec`, given
+ * the same pinned directories (`crates/pi-natives/src/confine_launch.rs`).
  *
  * `networkMode` ({@link ConfineNetworkMode}) is the operator's launch choice, never the
  * model's; default `"none"`.
@@ -745,37 +791,43 @@ export function sandboxedShellCommand(
 	commandEnv?: Readonly<Record<string, string | undefined>>,
 	networkMode: ConfineNetworkMode = "none",
 ): string {
-	if (!sandboxExecAvailable()) {
-		throw new Error(
-			`Confined sessions require a process sandbox, which this build only provides on macOS (got ${process.platform}).`,
-		);
-	}
-	const pinnedRoot = WorkspaceConfinement.forRoot(root).verifiedRoot().realPath;
-	const hardLinkRefusal = confinedShellHardLinkRefusal(pinnedRoot);
-	if (hardLinkRefusal) throw new Error(hardLinkRefusal);
+	const sandboxRefusal = processSandboxRefusal();
+	if (sandboxRefusal) throw new Error(`Confined sessions require a process sandbox, and ${sandboxRefusal}`);
+	const pinnedRoot = WorkspaceConfinement.forRoot(root).verifiedRoot();
+	const { refusal, controlPaths } = inspectConfinedTree(pinnedRoot.realPath);
+	if (refusal) throw new Error(refusal);
 	const container = confinedShellContainer(root);
 	assertContainerIntact(container);
-	const env = confinedShellEnv(pinnedRoot, container, commandEnv);
+	const env = confinedShellEnv(pinnedRoot.realPath, container, commandEnv);
 	const assignments = Object.entries(env)
 		.filter(([key]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key))
 		.map(([key, value]) => shellQuote(`${key}=${value}`));
+	const program = [TRUSTED_ENV, "-i", ...assignments, confinedShellProgram(), "-c", shellQuote(command)];
+	if (process.platform === "linux") {
+		const shared = [
+			sharedDirectory(pinnedRoot, true),
+			sharedDirectory({ realPath: container.home, id: container.homeId }, true),
+			sharedDirectory({ realPath: container.tmp, id: container.tmpId }, true),
+		];
+		const hidden = controlPaths.slice(0, MAX_COVERED_CONTROL_PATHS);
+		// The directory that holds the private ones, which every command of this root shares.
+		const lock = path.dirname(container.home);
+		const launcherEnv = Object.entries(linuxHelperEnv()).map(([key, value]) => shellQuote(`${key}=${value}`));
+		const launcher = linuxSandboxArgv({ shared, hidden, network: networkMode, lock }, []).map(shellQuote);
+		return [TRUSTED_ENV, "-i", ...launcherEnv, ...launcher, ...program].join(" ");
+	}
 	return [
 		TRUSTED_ENV,
 		"-i",
 		TRUSTED_SANDBOX_EXEC,
 		"-p",
-		shellQuote(confineSandboxProfile(pinnedRoot, container, networkMode)),
-		TRUSTED_ENV,
-		"-i",
-		...assignments,
-		"/bin/sh",
-		"-c",
-		shellQuote(command),
+		shellQuote(confineSandboxProfile(pinnedRoot.realPath, container, networkMode)),
+		...program,
 	].join(" ");
 }
 
 /** Every directory above `dir`, excluding `/` itself. */
-function ancestorsOf(dir: string): string[] {
+export function ancestorsOf(dir: string): string[] {
 	const ancestors: string[] = [];
 	for (let parent = path.dirname(dir); parent !== path.dirname(parent); parent = path.dirname(parent)) {
 		ancestors.push(parent);

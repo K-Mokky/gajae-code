@@ -15,6 +15,7 @@ export function confineSourceWorkerRefusal(root: string, compiled = isEmbeddedCo
 	const sourceDir = path.resolve(import.meta.dir, "..");
 	const sourcePaths = [
 		path.join(sourceDir, "tools", "confine-walk-worker-entry.ts"),
+		path.join(sourceDir, "tools", "confine-launch-entry.ts"),
 		path.join(sourceDir, "exec", "bash-shell-worker-entry.ts"),
 		path.join(sourceDir, "exec", "bash-shell-supervisor-entry.ts"),
 		path.join(sourceDir, "exec", "bash-shell-runtime-entry.ts"),

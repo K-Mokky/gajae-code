@@ -11,6 +11,7 @@ import { FindTool } from "@gajae-code/coding-agent/tools/find";
 import * as pathUtils from "@gajae-code/coding-agent/tools/path-utils";
 import { SearchTool } from "@gajae-code/coding-agent/tools/search";
 import { WorkspaceConfinement } from "@gajae-code/coding-agent/tools/workspace-confine";
+import { processSandboxRefusal } from "../../src/tools/confine-sandbox";
 import { confinedAstEdit, confinedAstGrep, confinedGlob, confinedGrep } from "../../src/tools/confine-walk";
 import { swapAfterCheck } from "../helpers/confine-swap";
 
@@ -47,7 +48,7 @@ describe("--confine search/find walk worker", () => {
 		for (const dir of cleanup.splice(0)) await fs.rm(dir, { recursive: true, force: true });
 	});
 
-	it.skipIf(process.platform === "darwin")(
+	it.skipIf(processSandboxRefusal() === undefined)(
 		"refuses native walks even for valid in-root targets without a sandbox",
 		async () => {
 			const { parent, root } = await fixture();

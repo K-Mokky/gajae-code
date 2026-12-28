@@ -51,7 +51,7 @@ describe("confined directory read", () => {
 
 	it("fails closed when sandboxed directory walks are unavailable", async () => {
 		const { root, read } = await fixture();
-		vi.spyOn(sandbox, "sandboxExecAvailable").mockReturnValue(false);
+		vi.spyOn(sandbox, "processSandboxRefusal").mockReturnValue("the test has none");
 		await expect(
 			runWithWorkspaceConfine(WorkspaceConfinement.forRoot(root), () =>
 				read.execute("unavailable-directory", { path: "." }),
@@ -86,8 +86,8 @@ describe("confined directory read", () => {
 			runWithWorkspaceConfine(WorkspaceConfinement.forRoot(root), () =>
 				read.execute("suffix-read", { path: "child.txt" }),
 			).then(text, error => String(error));
-		if (process.platform === "darwin") expect(await confined()).toContain("nested file");
-		vi.spyOn(sandbox, "sandboxExecAvailable").mockReturnValue(false);
+		if (sandbox.processSandboxRefusal() === undefined) expect(await confined()).toContain("nested file");
+		vi.spyOn(sandbox, "processSandboxRefusal").mockReturnValue("the test has none");
 		const refused = await confined();
 		expect(refused).toContain("not found");
 		expect(refused).not.toContain("nested file");

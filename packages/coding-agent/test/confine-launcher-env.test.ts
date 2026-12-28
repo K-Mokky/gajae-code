@@ -10,8 +10,8 @@ afterEach(() => {
 });
 
 describe("--confine shell launcher", () => {
-	it.skipIf(process.platform === "darwin")(
-		"refuses a sandboxed command where this build has no process sandbox, without running it",
+	it.skipIf(confineSandbox.processSandboxRefusal() === undefined)(
+		"refuses a sandboxed command where this system has no process sandbox, without running it",
 		async () => {
 			const root = await fs.mkdtemp(path.join(os.tmpdir(), "confine-no-sandbox-"));
 			try {

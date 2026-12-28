@@ -2,7 +2,7 @@
 
 - Shipped source entrypoints (`bin/gjc.js`, `bin/gajaessi.js`, `src/cli.ts`, `src/cli-main.ts`, and the `gajae-code` package's two) scrub `BUN_OPTIONS` and `BUN_INSPECT_PRELOAD` before starting Bun, so a preload from the inherited environment cannot run before a `--confine` launch is admitted.
 - In a confined session the external editor and configured status-line command are disabled, because both launch programs by name on the host and PATH can resolve a configured name through a link into the confined root.
-- `--confine` is refused on any system without macOS `sandbox-exec`, Linux included, where the confined shell and file walks cannot run, and cannot be combined with `--worktree`, `--export`, or `--mode acp` on any platform. Launch rejects these before creating a worktree or a session.
+- `--confine` is refused on any system without a process sandbox to run the confined shell and file walks in, and cannot be combined with `--worktree`, `--export`, or `--mode acp` on any platform. Launch rejects these before creating a worktree or a session.
 - A confined launch ignores the project settings layer, project and ancestor rules, skills, prompt templates, slash commands, and task agents, and never loads the project `.env`.
 - Shipped source entrypoints (`bin/gjc.js`, `bin/gajaessi.js`, `src/cli.ts`, and the `gajae-code` package's two) start Bun with `--config=/dev/null --no-env-file`, so Bun neither runs a root `bunfig.toml` preload nor passes the root's `.env` values to child processes. A source-run `--confine` launch in which Bun already loaded the root's `.env` files is refused.
 - `read` of a YouTube URL in a confined session no longer runs `yt-dlp` on the host, where a `yt-dlp.conf` written in the root could run code outside the sandbox.

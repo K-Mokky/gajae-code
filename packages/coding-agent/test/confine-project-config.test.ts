@@ -44,10 +44,10 @@ afterEach(async () => {
 	for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
 
-/** Run a confined launch as on the macOS host it requires, without changing native platform behavior. */
-function useDarwinSandbox(): void {
+/** Run a confined launch as on a host that has a process sandbox, without changing native platform behavior. */
+function useSandboxHost(): void {
 	spyOn(sessionConfinement, "isConfinementSupported").mockReturnValue(true);
-	spyOn(confineSandbox, "sandboxExecAvailable").mockReturnValue(true);
+	spyOn(confineSandbox, "processSandboxRefusal").mockReturnValue(undefined);
 }
 
 async function tempRoot(prefix: string): Promise<string> {
@@ -139,7 +139,7 @@ async function runUntilSettingsInit(argv: string[]): Promise<SettingsOptions | u
 
 describe("confined launch drops project dotenv values", () => {
 	beforeEach(() => {
-		useDarwinSandbox();
+		useSandboxHost();
 		// As started through a shipped entrypoint, whose shebang passes `--no-env-file`.
 		spyOn(utilsEnv, "bunDotenvAutoloadRan").mockReturnValue(false);
 	});
@@ -212,7 +212,7 @@ describe("confined launch drops project dotenv values", () => {
 });
 
 describe("confined launch after Bun loaded the root's dotenv", () => {
-	beforeEach(useDarwinSandbox);
+	beforeEach(useSandboxHost);
 
 	it("refuses when Bun's autoload ran and the root declares values, and only then", () => {
 		installLaunchEnv();
@@ -263,7 +263,7 @@ describe("confined launch after Bun loaded the root's dotenv", () => {
 });
 
 describe("confined resume root", () => {
-	beforeEach(useDarwinSandbox);
+	beforeEach(useSandboxHost);
 
 	it.skipIf(process.platform === "win32")(
 		"refuses, before opening it, a transcript named by path that is confined to another directory",

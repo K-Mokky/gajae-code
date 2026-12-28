@@ -172,7 +172,7 @@ import { parseSlashCommand } from "./slash-commands/helpers/parse";
 import { resolvePromptInput } from "./system-prompt";
 import { persistTaskTokenLog, resolveTaskTokenLogDir, taskTokenLogFromUsage } from "./task/token-log";
 import type { LspStartupServerInfo } from "./tools";
-import { sandboxExecAvailable } from "./tools/confine-sandbox";
+import { processSandboxRefusal } from "./tools/confine-sandbox";
 import { confineSourceWorkerRefusal } from "./tools/confine-source-worker";
 import {
 	BUN_CONFIG_FILE,
@@ -1035,7 +1035,13 @@ export const BARE_RESUME_CONFLICT_ERROR =
 	"--resume without a session cannot be combined with --continue, --fork, or --no-session.";
 export const BARE_RESUME_INTERACTIVE_ERROR = "--resume requires an interactive terminal; use --resume <id>.";
 export const CONFINE_UNSUPPORTED_PLATFORM_ERROR =
-	"--confine needs macOS: the confined shell and file walks run under /usr/bin/sandbox-exec, which this system lacks.";
+	"--confine needs macOS or Linux: the confined shell and file walks run in a process sandbox, which gjc does not have on this system.";
+/** Why this system cannot start a `--confine` session, or `undefined` when it can. */
+export function confinePlatformRefusal(): string | undefined {
+	if (!isConfinementSupported()) return CONFINE_UNSUPPORTED_PLATFORM_ERROR;
+	const refusal = processSandboxRefusal();
+	return refusal ? `--confine refused: a process sandbox is required, and ${refusal}` : undefined;
+}
 export const CONFINE_ACP_ERROR =
 	"--confine cannot be combined with --mode acp: an ACP client opens sessions in directories it chooses, and its file and terminal bridge runs outside the sandbox.";
 /**
@@ -2726,11 +2732,12 @@ export async function runRootCommand(
 	dropProjectSuppliedSessionOwnershipOverride(process.env, startupProjectEnvSnapshot());
 	const parsedArgs = parsed;
 	assertMasterLaunchArgs(parsedArgs);
-	// Refuse before any session exists: without the macOS sandbox every confined shell and
+	// Refuse before any session exists: without a process sandbox every confined shell and
 	// walk would fail (and on Windows every confined file tool). Checked first, so such a
 	// system is not told to drop --worktree for a mode it cannot run at all.
-	if (parsedArgs.confine && !(isConfinementSupported() && sandboxExecAvailable())) {
-		process.stderr.write(`${CONFINE_UNSUPPORTED_PLATFORM_ERROR}\n`);
+	const platformRefusal = parsedArgs.confine ? confinePlatformRefusal() : undefined;
+	if (platformRefusal) {
+		process.stderr.write(`${platformRefusal}\n`);
 		if (!deps.suppressProcessExit) process.exitCode = 1;
 		return;
 	}

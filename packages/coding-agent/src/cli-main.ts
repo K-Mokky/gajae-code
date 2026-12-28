@@ -17,6 +17,7 @@ import {
 } from "./exec/bash-shell-worker-protocol";
 import { requireDaemonInternalOwnerId } from "./sdk/bus/daemon-internal-cli-args";
 import { runBashPreflight } from "./tools/bash-preflight";
+import { CONFINE_LAUNCH_ARG } from "./tools/confine-launch-protocol";
 import { CONFINE_WALK_WORKER_ARG } from "./tools/confine-walk-protocol";
 
 if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
@@ -453,6 +454,10 @@ export async function runCliAfterAdmission(argv: string[]): Promise<void> {
 		const { runConfineWalkWorker } = await import("./tools/confine-walk-worker");
 		await runConfineWalkWorker();
 		return;
+	}
+	if (isHelperArgv(argv.slice(0, 2), CONFINE_LAUNCH_ARG)) {
+		const { runConfineLaunch } = await import("./tools/confine-launch");
+		runConfineLaunch(argv.slice(2));
 	}
 	// macOS malloc-env launch boundary. Re-exec once with a scrubbed environment
 	// BEFORE any fast path or subprocess spawn, so the startup env snapshot Bun hands

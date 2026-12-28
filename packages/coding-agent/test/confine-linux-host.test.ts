@@ -66,4 +66,51 @@ console.log(confinedHostEnvironmentRefusal(${JSON.stringify(root)}, { PATH: "/us
 		const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], { cwd: root });
 		expect(run.stdout.toString()).toContain('the PATH entry "/proc/self/cwd/bin" resolves');
 	});
+
+	it("runs no program planted on an in-root PATH entry, in the CLI or an SDK embedder", async () => {
+		const { parent, root } = await fixture();
+		const marker = path.join(parent, "planted-ran");
+		for (const name of ["ps", "git", "gh", "tmux", "xdg-open", "systemd-run"]) {
+			await fs.writeFile(path.join(root, "bin", name), `#!/bin/sh\necho ${name} >> ${JSON.stringify(marker)}\n`, {
+				mode: 0o755,
+			});
+		}
+		const store = path.join(parent, "store");
+		await fs.mkdir(store);
+		const embedder = path.join(parent, "embed.ts");
+		await fs.writeFile(
+			embedder,
+			`import { SessionManager } from ${JSON.stringify(path.resolve(import.meta.dir, "../src/session/session-manager.ts"))};
+const [mode, root, store, file] = process.argv.slice(2);
+const destination = SessionManager.explicitDestination(store);
+const manager = mode === "create"
+	? SessionManager.create(root, destination, undefined, undefined, true)
+	: await SessionManager.open(file, destination);
+await manager.ensureOnDisk();
+console.log(manager.getSessionFile());
+await manager.close();
+`,
+		);
+		const clean = "/usr/bin:/bin";
+		const planted = `${path.join(root, "bin")}:${clean}`;
+		const run = (cwd: string, hostPath: string, ...argv: string[]) => {
+			const env = { PATH: hostPath, HOME: parent, PI_CODING_AGENT_DIR: path.join(parent, "agent") };
+			const { stdout, stderr, exitCode } = Bun.spawnSync([process.execPath, "--no-env-file", ...argv], { cwd, env });
+			return { stdout: stdout.toString().trim(), stderr: stderr.toString(), exitCode };
+		};
+
+		const cli = run(root, planted, path.resolve(import.meta.dir, "../src/cli.ts"), "--confine", "-p", "hi");
+		expect(cli.stderr).toContain("--confine refused:");
+		expect(cli.exitCode).toBe(1);
+
+		const created = run(parent, clean, embedder, "create", root, store);
+		expect(created.exitCode, created.stderr).toBe(0);
+		expect(run(parent, planted, embedder, "create", root, store).stderr).toContain(
+			"--confine refused: the PATH entry",
+		);
+		// This opens the transcript before the environment is checked, so it must start nothing by name.
+		const opened = run(parent, planted, embedder, "open", root, store, created.stdout);
+		expect(opened.stdout, opened.stderr).toBe(created.stdout);
+		expect(await fs.exists(marker)).toBe(false);
+	}, 30_000);
 });

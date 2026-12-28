@@ -11,8 +11,8 @@ import type { SettingPath } from "../src/config/settings-schema";
 import { executeBash } from "../src/exec/bash-executor";
 import {
 	CONFINE_DOTENV_AUTOLOAD_ERROR,
-	CONFINE_UNSUPPORTED_PLATFORM_ERROR,
 	confineBunConfigRefusal,
+	confinePlatformRefusal,
 	confineStorageLaunchRefusal,
 	createSessionManager,
 	SessionNotFoundError,
@@ -34,12 +34,12 @@ import {
 } from "../src/session/session-confinement";
 import { RESUME_TRANSCRIPT_MAX_BYTES, SessionManager, SessionManagerTestHooks } from "../src/session/session-manager";
 import { FileSessionStorage } from "../src/session/session-storage";
-import { sandboxExecAvailable } from "../src/tools/confine-sandbox";
+import { processSandboxRefusal } from "../src/tools/confine-sandbox";
 import { confineSourceWorkerRefusal } from "../src/tools/confine-source-worker";
 import { confinedDirectoryTree } from "../src/tools/confine-walk";
 import { confinedStorageRefusal } from "../src/tools/workspace-confine";
 
-const confineLaunchAvailable = isConfinementSupported() && sandboxExecAvailable();
+const confineLaunchAvailable = isConfinementSupported() && processSandboxRefusal() === undefined;
 
 /** The executable source entrypoints gjc ships; each starts Bun through its shebang. */
 const SHIPPED_SOURCE_ENTRYPOINTS = [
@@ -193,7 +193,7 @@ describe("--confine CLI launch", () => {
 			expect(stderr).toContain("Omit --worktree");
 			expect(stderr).toContain("omit --confine");
 		} else {
-			expect(stderr).toBe(`${CONFINE_UNSUPPORTED_PLATFORM_ERROR}\n`);
+			expect(stderr).toBe(`${confinePlatformRefusal()}\n`);
 		}
 		expect(cwdEntries).toEqual([]);
 		expect(sessionsCreated).toBe(false);

@@ -98,7 +98,7 @@ describe("launch --confine on Windows", () => {
 	});
 });
 
-describe("launch --confine on an unsupported platform", () => {
+describe("launch --confine without a process sandbox", () => {
 	it("refuses Linux --confine --tmux before planning a worktree or starting tmux", async () => {
 		await using root = await TempDir.create("@gjc-launch-confine-linux-tmux-");
 		const repo = root.path();
@@ -112,6 +112,7 @@ describe("launch --confine on an unsupported platform", () => {
 		const originalWrite = process.stderr.write;
 		const plan = vi.spyOn(launchWorktree, "planLaunchWorktree");
 		const tmux = vi.spyOn(launchTmux, "launchDefaultTmuxIfNeeded");
+		const sandbox = vi.spyOn(confineSandbox, "processSandboxRefusal").mockReturnValue("the kernel allows none");
 		let stderr = "";
 		let launchExitCode: typeof process.exitCode;
 		try {
@@ -134,8 +135,9 @@ describe("launch --confine on an unsupported platform", () => {
 			process.exitCode = exitCode ?? 0;
 			plan.mockRestore();
 			tmux.mockRestore();
+			sandbox.mockRestore();
 		}
-		expect(stderr).toBe(`${CONFINE_UNSUPPORTED_PLATFORM_ERROR}\n`);
+		expect(stderr).toBe("--confine refused: a process sandbox is required, and the kernel allows none\n");
 		expect(launchExitCode).toBe(1);
 		expect(plan).not.toHaveBeenCalled();
 		expect(tmux).not.toHaveBeenCalled();
@@ -162,7 +164,7 @@ async function launchConfinedOnDarwin(args: string[]): Promise<{
 	const plan = vi.spyOn(launchWorktree, "planLaunchWorktree").mockImplementation(() => {
 		throw new launchWorktree.LaunchWorktreeRefusal("launch refused for the test");
 	});
-	const sandbox = vi.spyOn(confineSandbox, "sandboxExecAvailable").mockReturnValue(true);
+	const sandbox = vi.spyOn(confineSandbox, "processSandboxRefusal").mockReturnValue(undefined);
 	let stderr = "";
 	let launchExitCode: typeof process.exitCode;
 	let planCalls: number;

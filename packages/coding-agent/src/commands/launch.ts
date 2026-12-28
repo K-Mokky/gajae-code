@@ -29,7 +29,7 @@ import { type IndexedSession, SessionIndex } from "../sdk/broker/session-index";
 import { worktreeOccupant } from "../sdk/broker/worktree-occupancy";
 import type { AuthStorage } from "../session/auth-storage";
 import { isConfinementSupported } from "../session/session-confinement";
-import { sandboxExecAvailable } from "../tools/confine-sandbox";
+import { processSandboxRefusal } from "../tools/confine-sandbox";
 
 export async function persistCoordinatorLaunchFailure(
 	error: unknown,
@@ -170,7 +170,8 @@ export default class Index extends Command {
 			parsed.help ||
 			parsed.version ||
 			(parsed.confine &&
-				(!(isConfinementSupported() && sandboxExecAvailable()) ||
+				(!isConfinementSupported() ||
+					processSandboxRefusal() !== undefined ||
 					parsed.mode === "acp" ||
 					parseLaunchWorktreeMode(args).mode.enabled))
 		) {
