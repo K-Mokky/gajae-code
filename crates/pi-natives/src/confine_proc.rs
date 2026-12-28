@@ -15,12 +15,16 @@
 //! `proc_signal_with_audittoken` resolves the pid and compares its pid version
 //! in the kernel, so a pid freed and reused after the profile check is refused
 //! instead of signalled.
+//!
+//! On Linux the sandbox is a set of namespaces rather than a profile, and the
+//! same question is answered by the filesystem a process sees (see
+//! `confine_launch::sweep`).
 
 use napi::Result;
 use napi_derive::napi;
 
-/// Kill every process of the current user that runs under a confined-shell
-/// profile granting `inside` but not `outside`, and return how many
+/// Kill every process of the current user that runs in a confined shell's
+/// sandbox granting `inside` but not `outside`, and return how many
 /// distinct processes were signalled.
 ///
 /// On macOS each match is sent `SIGKILL` bound to the incarnation whose profile
@@ -35,8 +39,9 @@ use napi_derive::napi;
 /// home) and `outside` an existing directory the profile denies but an
 /// unsandboxed process may read (the directory that holds the container). Both
 /// must be canonical. The scan repeats until a pass finds none, so children
-/// forked during the sweep are caught too. Other platforms have no confined
-/// shell and return zero.
+/// forked during the sweep are caught too. On Linux each match is signalled
+/// through a pidfd, and ends its whole PID namespace. Windows has no confined
+/// shell and returns zero.
 #[napi]
 pub fn confined_sandbox_kill(inside: String, outside: String) -> Result<u32> {
 	#[cfg(target_os = "macos")]
@@ -44,7 +49,15 @@ pub fn confined_sandbox_kill(inside: String, outside: String) -> Result<u32> {
 		macos::kill_sandboxed(&inside, &outside)
 			.map_err(|err| napi::Error::from_reason(err.to_string()))
 	}
-	#[cfg(not(target_os = "macos"))]
+	#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+	{
+		crate::confine_launch::sweep::end_confined(&inside, &outside)
+			.map_err(|err| napi::Error::from_reason(err.to_string()))
+	}
+	#[cfg(not(any(
+		target_os = "macos",
+		all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
+	)))]
 	{
 		let _ = (inside, outside);
 		Ok(0)

@@ -29,6 +29,7 @@ pub mod build_info;
 pub mod clipboard;
 pub mod computer;
 pub mod confine_fs;
+pub mod confine_launch;
 pub mod confine_proc;
 pub mod crash;
 pub mod diff;

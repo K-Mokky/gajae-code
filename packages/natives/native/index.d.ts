@@ -1078,6 +1078,73 @@ export interface ComputerScreenshot {
   captureId: number
 }
 
+/** A directory the sandbox shares with the host, pinned by identity. */
+export interface ConfinedDirectory {
+  /** Canonical absolute path, the same inside the sandbox and outside. */
+  path: string
+  /** `"<dev>:<ino>"`; the launch fails when `path` names another directory. */
+  id: string
+  writable: boolean
+}
+
+/**
+ * Run a program in the Linux sandbox and return its exit code.
+ *
+ * Blocks until the program exits. Processes it leaves behind keep running in
+ * the sandbox until `owner` exits. When a signal ended the program, this
+ * process ends itself with the same signal. Fails, having run nothing, when
+ * any part of the sandbox cannot be set up, and always on another platform.
+ */
+export declare function confinedLaunch(options: ConfinedLaunchOptions): number
+
+/** What {@link confinedLaunch} builds and runs. */
+export interface ConfinedLaunchOptions {
+  /** The session root first, then any private directories. */
+  shared: Array<ConfinedDirectory>
+  /**
+   * Host paths readable inside the sandbox. A symbolic link is recreated as a
+   * link; a path that does not exist is left out.
+   */
+  readable: Array<string>
+  /**
+   * The same, but readable only until the program calls
+   * {@link confinedStartupDone}.
+   */
+  startup: Array<string>
+  /**
+   * Directories that exist inside the sandbox and hold only what the other
+   * lists place in them.
+   */
+  empty: Array<string>
+  /**
+   * Canonical paths beneath a shared directory that appear empty and
+   * unreadable.
+   */
+  hidden: Array<string>
+  /** `"none"`, `"internet"`, or `"open"`. */
+  network: string
+  /**
+   * The program, by absolute path, and its arguments. It inherits this
+   * process's environment, standard streams, and working directory, which
+   * must exist inside the sandbox.
+   */
+  argv: Array<string>
+  /** Process whose exit ends everything started in the sandbox. */
+  owner: number
+  /**
+   * A file or directory that no sandbox shows, the same for all sandboxes
+   * that share a directory. They lock it while a path must not change.
+   * Without it, a Unix socket bound in the sandbox reports a shortened
+   * address.
+   */
+  lock?: string
+  /**
+   * Any existing directory; the new filesystem is assembled over it in a
+   * mount namespace of its own, so the host never sees a change there.
+   */
+  staging: string
+}
+
 /**
  * Create `relative` and any missing ancestors beneath `root` without following
  * a symlink at any component.
@@ -1098,8 +1165,8 @@ export declare function confinedMkdirAll(root: string, rootId: string, relative:
 export declare function confinedOpenRead(root: string, rootId: string, relative: string): number
 
 /**
- * Kill every process of the current user that runs under a confined-shell
- * profile granting `inside` but not `outside`, and return how many
+ * Kill every process of the current user that runs in a confined shell's
+ * sandbox granting `inside` but not `outside`, and return how many
  * distinct processes were signalled.
  *
  * On macOS each match is sent `SIGKILL` bound to the incarnation whose profile
@@ -1114,10 +1181,18 @@ export declare function confinedOpenRead(root: string, rootId: string, relative:
  * home) and `outside` an existing directory the profile denies but an
  * unsandboxed process may read (the directory that holds the container). Both
  * must be canonical. The scan repeats until a pass finds none, so children
- * forked during the sweep are caught too. Other platforms have no confined
- * shell and return zero.
+ * forked during the sweep are caught too. On Linux each match is signalled
+ * through a pidfd, and ends its whole PID namespace. Windows has no confined
+ * shell and returns zero.
  */
 export declare function confinedSandboxKill(inside: string, outside: string): number
+
+/**
+ * Give up what this process and its relatives in the sandbox could read only
+ * to start (`startup`). Fails when this process is not in a sandbox that
+ * {@link confinedLaunch} built with such paths.
+ */
+export declare function confinedStartupDone(): void
 
 /**
  * Remove the file `relative` beneath `root` through the pinned parent
