@@ -705,6 +705,9 @@ const HOST_PROGRAMS = [
 	"uv",
 ] as const;
 
+/** The same, only on Linux; macOS runs its `ps` by path. */
+const LINUX_HOST_PROGRAMS = ["ps", "systemd-run", "xdg-open"] as const;
+
 /**
  * Files in subdirectories of the home directory that gjc or a program in
  * {@link HOST_PROGRAMS} takes settings, commands or credentials from. Links directly in the
@@ -829,6 +832,22 @@ function valueNamesRoot(root: string, value: string): boolean {
 }
 
 /**
+ * The entries of a variable that makes the dynamic loader look for libraries, as paths, or
+ * `undefined` for another variable. The Linux loader takes an empty entry of
+ * `LD_LIBRARY_PATH` as the current directory, given here as `"."`; a module named without a
+ * slash comes from the library directories. On macOS the `LD_*` variables do nothing.
+ */
+function loaderPaths(name: string, value: string): string[] | undefined {
+	if (name.startsWith("DYLD_") && !name.startsWith("DYLD_PRINT_")) {
+		return value.split(path.delimiter).filter(part => part !== "");
+	}
+	if (process.platform !== "linux") return undefined;
+	if (name === "LD_LIBRARY_PATH") return value.split(/[:;]/).map(part => part || ".");
+	if (name === "LD_PRELOAD" || name === "LD_AUDIT") return value.split(/[:\s]+/).filter(part => part.includes("/"));
+	return undefined;
+}
+
+/**
  * Why the environment lets a session confined to `root` choose what the host runs, or
  * `undefined`. gjc starts host programs such as `gh` and `tmux` by name, so a `PATH` entry in
  * the root would let the model supply them. An empty or relative entry is refused
@@ -838,6 +857,7 @@ export function confinedHostEnvironmentRefusal(
 	root: string,
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | undefined {
+	const hostPrograms = process.platform === "linux" ? [...HOST_PROGRAMS, ...LINUX_HOST_PROGRAMS] : HOST_PROGRAMS;
 	for (const entry of env.PATH?.split(path.delimiter) ?? []) {
 		if (!path.isAbsolute(entry) || reachesRoot(root, entry)) {
 			const problem = path.isAbsolute(entry)
@@ -847,7 +867,7 @@ export function confinedHostEnvironmentRefusal(
 					: "is empty or relative";
 			return `--confine refused: the PATH entry ${JSON.stringify(entry)} ${problem}, so the model could replace programs gjc runs outside the sandbox. Remove it from PATH or write a full path outside the root (check an active virtual environment, your shell profile, and /etc/paths.d), and start again.`;
 		}
-		for (const name of HOST_PROGRAMS) {
+		for (const name of hostPrograms) {
 			const program = path.join(entry, name);
 			const found = lookUpName(entry, name);
 			if (found === "missing" || found === "other" || !reachesRoot(root, program)) continue;
@@ -856,8 +876,9 @@ export function confinedHostEnvironmentRefusal(
 	}
 	for (const [name, variable] of Object.entries(env)) {
 		const value = variable?.trim();
-		const loaderVariable = name.startsWith("DYLD_") && !name.startsWith("DYLD_PRINT_");
-		if (!value || !(loaderVariable || HOST_VARIABLES.has(name) || selectsSpawnedCode(name))) continue;
+		if (!value) continue;
+		let paths = loaderPaths(name, value);
+		if (!(paths || HOST_VARIABLES.has(name) || selectsSpawnedCode(name))) continue;
 		// gjc's own helpers start in the root before their sandbox applies. They are Bun
 		// programs, which resolve a relative module or library directory from there.
 		if (name === "BUN_OPTIONS" || name === "BUN_INSPECT_PRELOAD") {
@@ -865,12 +886,12 @@ export function confinedHostEnvironmentRefusal(
 		}
 		// "0" turns Bun's cache off.
 		if (name === "BUN_RUNTIME_TRANSPILER_CACHE_PATH" && value === "0") continue;
-		let paths: string[] | undefined;
 		if (SINGLE_PATH_VARIABLES.has(name)) paths = [value];
-		else if (loaderVariable || name === "NODE_PATH") paths = value.split(path.delimiter).filter(part => part !== "");
+		else if (name === "NODE_PATH") paths = value.split(path.delimiter).filter(part => part !== "");
 		const relative = paths?.find(file => !path.isAbsolute(file));
 		if (relative !== undefined) {
-			return `--confine refused: ${name} contains ${relative}, which is not a full path, so what it names may depend on the current directory. Write a full path, or unset ${name}.`;
+			const entry = relative === "." ? "the current directory (an empty entry, or a dot)" : relative;
+			return `--confine refused: ${name} contains ${entry}, which is not a full path, so what it names may depend on the current directory. Write a full path, or unset ${name}.`;
 		}
 		if (paths ? paths.some(file => reachesRoot(root, file)) : valueNamesRoot(root, value)) {
 			return `--confine refused: ${name} (${value}) resolves, or may resolve, into the confined directory ${root}, where the model could change what programs outside the sandbox load or which credentials they use. Keep it outside ${root}, or unset ${name}.`;
